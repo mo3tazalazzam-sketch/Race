@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>سباق</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#2d6a4f;color:#fff;font-family:system-ui,sans-serif;touch-action:manipulation}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+video{position:fixed;left:10px;bottom:calc(10px + env(safe-area-inset-bottom));width:28vw;max-width:160px;border-radius:12px;border:3px solid #fff;transform:scaleX(-1);opacity:.9}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;background:#1b4332}
+button{font:800 28px system-ui;padding:16px 48px;border:0;border-radius:99px;background:#ffd60a;color:#1b4332}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="start">
+  <h1>🏎️ سباق السيارات</h1>
+  <p id="msg">أمسك مقودًا وهميًا بيديك الاثنتين أمام الكاميرا. أدِر يديك يمينًا أو يسارًا لتوجّه السيارة، وتجنّب السيارات واجمع النجوم</p>
+  <button id="go">العب</button>
+</div>
+<script type="module">
+const BASE='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const $=id=>document.getElementById(id);
+const cv=$('c'),g=cv.getContext('2d');
+const video=document.createElement('video');video.muted=true;video.playsInline=true;
+let hands,audio,W,H,rw,rx;
+let steer=0,seen=false,lastDetect=0,lastTime=-1;
+let car,obs,stars,score,lives,speed,dash,over,hit;
+
+function resize(){W=cv.width=innerWidth;H=cv.height=innerHeight;rw=Math.min(W*.92,480);rx=(W-rw)/2}
+addEventListener('resize',resize);resize();
+
+function reset(){car={x:0};obs=[];stars=[];score=0;lives=3;speed=260;dash=0;over=false;hit=0}
+reset();
+
+function tone(f,d,type='square',vol=.12,slide=0){
+  if(!audio)return;
+  const o=audio.createOscillator(),v=audio.createGain(),t=audio.currentTime;
+  o.type=type;o.frequency.setValueAtTime(f,t);
+  if(slide)o.frequency.exponentialRampToValueAtTime(slide,t+d);
+  v.gain.setValueAtTime(vol,t);v.gain.exponentialRampToValueAtTime(.001,t+d);
+  o.connect(v).connect(audio.destination);o.start();o.stop(t+d);
+}
+function crashSound(){
+  const n=audio.sampleRate*.4,b=audio.createBuffer(1,n,audio.sampleRate),d=b.getChannelData(0);
+  for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3);
+  const s=audio.createBufferSource();s.buffer=b;s.connect(audio.destination);s.start();
+}
+
+function readHands(res,vw,vh){
+  const hs=res.landmarks;
+  if(!hs.length){seen=false;return}
+  seen=true;
+  const pts=hs.map(l=>({x:1-l[9].x,y:l[9].y})).sort((a,b)=>a.x-b.x);
+  if(pts.length>=2){
+    const a=pts[0],b=pts[pts.length-1];
+    const ang=Math.atan2((b.y-a.y)*vh,(b.x-a.x)*vw);
+    steer=Math.max(-1,Math.min(1,ang/.55));
+  }else{
+    steer=Math.max(-1,Math.min(1,(pts[0].x-.5)*3));
+  }
+}
+
+function roundRect(x,y,w,h,r,c){g.fillStyle=c;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
+function drawCar(x,y,w,h,c){
+  roundRect(x,y,w,h,w*.25,c);
+  roundRect(x+w*.15,y+h*.2,w*.7,h*.22,6,'#bde0fe');
+  roundRect(x+w*.15,y+h*.62,w*.7,h*.15,6,'#bde0fe');
+  g.fillStyle='#111';
+  for(const[px,py]of[[-4,.12],[w-4,.12],[-4,.7],[w-4,.7]])g.fillRect(x+px,y+h*py,8,h*.2);
+}
+
+let prev=0;
+function loop(now){
+  requestAnimationFrame(loop);
+  const dt=Math.min((now-prev)/1000,.05);prev=now;
+
+  if(video.readyState>=2&&video.currentTime!==lastTime&&now-lastDetect>50){
+    lastDetect=now;lastTime=video.currentTime;
+    readHands(hands.detectForVideo(video,now),video.videoWidth,video.videoHeight);
+  }
+  if(!seen)steer*=.9;
+
+  const cw=rw*.14,ch=cw*1.8,cy=H-ch-H*.14;
+  if(!over){
+    car.x=Math.max(-1,Math.min(1,car.x+steer*dt*1.6));
+    speed=Math.min(620,speed+dt*6);
+    dash=(dash+speed*dt)%80;
+    score+=dt*speed*.01;
+    if(Math.random()<dt*(.9+speed/500))obs.push({x:Math.random()*2-1,y:-ch,c:['#e63946','#f77f00','#7209b7','#4361ee'][Math.random()*4|0]});
+    if(Math.random()<dt*.9)stars.push({x:Math.random()*2-1,y:-30});
+    for(const o of obs)o.y+=(speed*.55)*dt;
+    for(const s of stars)s.y+=speed*dt;
+  }
+  const cx=rx+rw/2+car.x*(rw/2-cw/2)-cw/2;
+  const px=o=>rx+rw/2+o.x*(rw/2-cw/2)-cw/2;
+
+  if(!over){
+    obs=obs.filter(o=>{
+      if(hit<=0&&Math.abs(px(o)-cx)<cw*.9&&Math.abs(o.y-cy)<ch*.9){
+        lives--;hit=1.2;crashSound();navigator.vibrate?.(150);
+        if(lives<=0)over=true;
+        return false;
+      }
+      return o.y<H+ch;
+    });
+    stars=stars.filter(s=>{
+      if(Math.abs(px(s)+cw/2-cx-cw/2)<cw*.8&&Math.abs(s.y-cy-ch/2)<ch*.7){
+        score+=5;tone(880,.15,'sine',.15,1760);return false;
+      }
+      return s.y<H+30;
+    });
+    hit-=dt;
+  }
+
+  // رسم
+  g.fillStyle='#2d6a4f';g.fillRect(0,0,W,H);
+  g.fillStyle='#495057';g.fillRect(rx,0,rw,H);
+  g.fillStyle='#fff';g.fillRect(rx,0,6,H);g.fillRect(rx+rw-6,0,6,H);
+  for(let i=-1;i<H/80+1;i++)for(const k of[1/3,2/3])g.fillRect(rx+rw*k-3,i*80+dash,6,40);
+  g.font='34px serif';g.textAlign='center';
+  for(const s of stars)g.fillText('⭐',px(s)+cw/2,s.y);
+  for(const o of obs)drawCar(px(o),o.y,cw,ch,o.c);
+  if(hit<=0||Math.floor(hit*10)%2)drawCar(cx,cy,cw,ch,'#ffd60a');
+
+  g.save();g.translate(W/2,70+0);
+  g.rotate(steer*.9);g.strokeStyle='#fff';g.lineWidth=7;
+  g.beginPath();g.arc(0,0,26,0,7);g.moveTo(-26,0);g.lineTo(26,0);g.moveTo(0,0);g.lineTo(0,26);g.stroke();
+  g.restore();
+
+  g.textAlign='right';g.fillStyle='#fff';g.font='bold 28px system-ui';
+  g.fillText('⭐ '+(score|0),W-16,44);
+  g.textAlign='left';g.fillText('❤️'.repeat(Math.max(0,lives)),16,44);
+  if(!seen&&!over){g.textAlign='center';g.font='bold 22px system-ui';g.fillText('أظهر يديك أمام الكاميرا ✋',W/2,H*.5)}
+  if(over){
+    g.fillStyle='rgba(0,0,0,.6)';g.fillRect(0,0,W,H);
+    g.fillStyle='#fff';g.textAlign='center';g.font='bold 44px system-ui';g.fillText('انتهت اللعبة',W/2,H*.42);
+    g.font='bold 32px system-ui';g.fillText('⭐ '+(score|0),W/2,H*.5);
+    g.font='24px system-ui';g.fillText('المس الشاشة للعب من جديد',W/2,H*.58);
+  }
+}
+cv.addEventListener('pointerdown',()=>{if(over)reset()});
+
+$('go').onclick=async()=>{
+  $('go').disabled=true;$('msg').textContent='جاري التحميل…';
+  audio=new AudioContext();
+  try{
+    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:480,height:360}});
+    await video.play();
+    document.body.append(video);
+    const {FilesetResolver,HandLandmarker}=await import(BASE+'/vision_bundle.mjs');
+    const files=await FilesetResolver.forVisionTasks(BASE+'/wasm');
+    hands=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:MODEL},runningMode:'VIDEO',numHands:2});
+  }catch(e){
+    $('go').disabled=false;$('msg').textContent='تعذّر التشغيل. اسمح بالكاميرا وتأكد من الإنترنت ثم حاول مرة أخرى';return;
+  }
+  $('start').remove();requestAnimationFrame(loop);
+};
+</script>
+</body>
+</html>
