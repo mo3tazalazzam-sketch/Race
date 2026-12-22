@@ -7,7 +7,7 @@
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#2d6a4f;color:#fff;font-family:system-ui,sans-serif;touch-action:manipulation}
 canvas{position:fixed;inset:0;width:100%;height:100%}
-video{position:fixed;left:10px;bottom:calc(10px + env(safe-area-inset-bottom));width:28vw;max-width:160px;border-radius:12px;border:3px solid #fff;transform:scaleX(-1);opacity:.9}
+video{position:fixed;left:10px;bottom:calc(10px + env(safe-area-inset-bottom));width:22vw;max-width:120px;border-radius:12px;border:3px solid #fff;transform:scaleX(-1);opacity:.9}
 #start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;background:#1b4332}
 button{font:800 28px system-ui;padding:16px 48px;border:0;border-radius:99px;background:#ffd60a;color:#1b4332}
 </style>
@@ -26,7 +26,7 @@ const $=id=>document.getElementById(id);
 const cv=$('c'),g=cv.getContext('2d');
 const video=document.createElement('video');video.muted=true;video.playsInline=true;
 let hands,audio,W,H,rw,rx;
-let steer=0,seen=false,lastDetect=0,lastTime=-1;
+let steer=0,target=0,seen=false,lastDetect=0,lastTime=-1;
 let car,obs,stars,score,lives,speed,dash,over,hit;
 
 function resize(){W=cv.width=innerWidth;H=cv.height=innerHeight;rw=Math.min(W*.92,480);rx=(W-rw)/2}
@@ -57,9 +57,9 @@ function readHands(res,vw,vh){
   if(pts.length>=2){
     const a=pts[0],b=pts[pts.length-1];
     const ang=Math.atan2((b.y-a.y)*vh,(b.x-a.x)*vw);
-    steer=Math.max(-1,Math.min(1,ang/.55));
+    target=Math.max(-1,Math.min(1,ang/.55));
   }else{
-    steer=Math.max(-1,Math.min(1,(pts[0].x-.5)*3));
+    target=Math.max(-1,Math.min(1,(pts[0].x-.5)*3));
   }
 }
 
@@ -77,20 +77,22 @@ function loop(now){
   requestAnimationFrame(loop);
   const dt=Math.min((now-prev)/1000,.05);prev=now;
 
-  if(video.readyState>=2&&video.currentTime!==lastTime&&now-lastDetect>50){
+  if(video.readyState>=2&&video.currentTime!==lastTime&&now-lastDetect>90){
     lastDetect=now;lastTime=video.currentTime;
     readHands(hands.detectForVideo(video,now),video.videoWidth,video.videoHeight);
   }
-  if(!seen)steer*=.9;
+  if(!seen)target*=.9;
+  steer+=(target-steer)*Math.min(1,dt*10);
 
-  const cw=rw*.14,ch=cw*1.8,cy=H-ch-H*.14;
+  const cw=rw*.14,ch=cw*1.8,cy=H-ch-H*.27;
   if(!over){
     car.x=Math.max(-1,Math.min(1,car.x+steer*dt*1.6));
     speed=Math.min(620,speed+dt*6);
     dash=(dash+speed*dt)%80;
     score+=dt*speed*.01;
-    if(Math.random()<dt*(.9+speed/500))obs.push({x:Math.random()*2-1,y:-ch,c:['#e63946','#f77f00','#7209b7','#4361ee'][Math.random()*4|0]});
-    if(Math.random()<dt*.9)stars.push({x:Math.random()*2-1,y:-30});
+    const nx=Math.random()*2-1;
+    if(Math.random()<dt*(.9+speed/500)&&obs.length<6&&!obs.some(o=>o.y<ch*1.6&&Math.abs(o.x-nx)<.7))obs.push({x:nx,y:-ch,c:['#e63946','#f77f00','#7209b7','#4361ee'][Math.random()*4|0]});
+    if(stars.length<4&&Math.random()<dt*.9)stars.push({x:Math.random()*2-1,y:-30});
     for(const o of obs)o.y+=(speed*.55)*dt;
     for(const s of stars)s.y+=speed*dt;
   }
@@ -126,9 +128,9 @@ function loop(now){
   if(hit<=0||Math.floor(hit*10)%2)drawCar(cx,cy,cw,ch,'#ffd60a');
 
   g.save();g.translate(W/2,70+0);
-  g.rotate(steer*.9);g.strokeStyle='#fff';g.lineWidth=7;
+  g.globalAlpha=.45;g.rotate(steer*.9);g.strokeStyle='#fff';g.lineWidth=7;
   g.beginPath();g.arc(0,0,26,0,7);g.moveTo(-26,0);g.lineTo(26,0);g.moveTo(0,0);g.lineTo(0,26);g.stroke();
-  g.restore();
+  g.restore();g.globalAlpha=1;
 
   g.textAlign='right';g.fillStyle='#fff';g.font='bold 28px system-ui';
   g.fillText('⭐ '+(score|0),W-16,44);
@@ -147,7 +149,7 @@ $('go').onclick=async()=>{
   $('go').disabled=true;$('msg').textContent='جاري التحميل…';
   audio=new AudioContext();
   try{
-    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:480,height:360}});
+    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:320,height:240}});
     await video.play();
     document.body.append(video);
     const {FilesetResolver,HandLandmarker}=await import(BASE+'/vision_bundle.mjs');
